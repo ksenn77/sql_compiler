@@ -1,0 +1,248 @@
+from lark import Lark, Transformer, Token
+from sql_ast import *
+
+SQL_GRAMMAR = r"""
+%import common.CNAME   -> IDENT
+%import common.NUMBER
+%import common.WS
+%ignore WS
+
+SELECT: "SELECT"i
+FROM:   "FROM"i 
+WHERE:  "WHERE"i
+ORDER: "ORDER BY"i
+AS:     "AS"i
+STAR:   "*"
+COMMA:  ","
+SEMICOLON: ";"
+
+COUNT: "COUNT"i
+SUM:   "SUM"i
+AVG:   "AVG"i
+MIN:   "MIN"i
+MAX:   "MAX"i
+
+DISTINCT: "DISTINCT"i
+
+STRING: "'" /[^']+/ "'"
+
+uniq: DISTINCT expr -> uniq_func
+
+aggregate: (COUNT | SUM | AVG | MIN | MAX) "(" expr ")" -> aggregate_func
+
+?primary: IDENT     -> ident
+        | NUMBER    -> number
+        | STRING    -> string  
+        | STAR      -> star
+        | uniq
+        | aggregate
+        | "(" expr ")" -> parens
+
+?mul: primary
+    | mul "*" primary    -> mul
+    | mul "/" primary    -> div
+    | mul "%" primary    -> rem
+
+?add: mul
+    | add "+" mul        -> add
+    | add "-" mul        -> sub
+
+?compare: add
+    | compare ">"  add    -> gt
+    | compare ">=" add    -> ge
+    | compare "<"  add    -> lt
+    | compare "<=" add    -> le
+    | compare "="  add    -> eq
+    | compare "!=" add    -> ne
+
+?logic: compare
+    | logic "AND"i compare -> logic_and
+    | logic "OR"i  compare -> logic_or
+
+?expr: logic
+
+select_item: expr | STAR
+select_list: select_item (COMMA select_item)*
+table_ref: IDENT (AS? IDENT)?
+table_list: table_ref (COMMA table_ref)*
+
+select_stmt: SELECT select_list FROM table_list (WHERE expr)? (ORDER expr)? SEMICOLON? -> select_stmt
+
+?start: select_stmt
+"""
+
+
+parser = Lark(SQL_GRAMMAR, start="start")
+
+
+class SQLASTBuilder(Transformer):
+    def select_stmt(self, args):
+        select_list = None
+        from_list = None
+        where = None
+        order_by = None
+
+        i = 0
+        while i < len(args):
+            if isinstance(args[i], Token) and args[i].type == 'SELECT':
+                i += 1
+                continue
+            elif isinstance(args[i], list) and select_list is None:
+                select_list = args[i]
+                i += 1
+                continue
+            elif isinstance(args[i], Token) and args[i].type == 'FROM':
+                i += 1
+                continue
+            elif isinstance(args[i], list) and from_list is None:
+                from_list = args[i]
+                i += 1
+                continue
+            elif isinstance(args[i], Token) and args[i].type == 'WHERE':
+                i += 1
+                if i < len(args):
+                    where = args[i]
+                i += 1
+                continue
+            elif isinstance(args[i], Token) and args[i].type == 'ORDER':
+                i += 1
+                if i < len(args):
+                    order_by = args[i]
+                i += 1
+                continue
+            else:
+                i += 1
+
+        if select_list is None or from_list is None:
+            raise Exception("Не удалось найти select_list или from_list")
+
+        return SelectNode(select_list, from_list, where, order_by)
+
+    def select_list(self, args):
+        result = []
+        for arg in args:
+            if not (isinstance(arg, Token) and arg.type == 'COMMA'):
+                result.append(arg)
+        return result
+
+    def select_item(self, args):
+        return args[0]
+
+    def table_list(self, args):
+        result = []
+        for arg in args:
+            if not (isinstance(arg, Token) and arg.type == 'COMMA'):
+                result.append(arg)
+        return result
+
+    def table_ref(self, args):
+        name_token = args[0]
+        table_name = name_token.value
+
+        if len(args) > 1:
+            alias_token = args[1]
+            alias_name = alias_token.value
+        else:
+            alias_name = None
+
+        return TableRefNode(table_name, alias_name)
+
+    def aggregate_func(self, args):
+        func_token = args[0]
+        expr = args[1]
+
+        func_name = func_token.value.upper()
+        func_map = {
+            'COUNT': AggregateFunction.COUNT,
+            'SUM': AggregateFunction.SUM,
+            'AVG': AggregateFunction.AVG,
+            'MIN': AggregateFunction.MIN,
+            'MAX': AggregateFunction.MAX,
+        }
+
+        func = func_map.get(func_name)
+        if not func:
+            raise Exception(f"Неизвестная агрегатная функция: {func_name}")
+
+        return AggregateNode(func, expr)
+
+    def uniq_func(self, args):
+        func_token = args[0]
+        expr = args[1]
+        func_name = func_token.value.upper()
+        return UniqNode(func_name, expr)
+
+    def ident(self, args):
+        token = args[0]
+        return IdentNode(token.value)
+
+    def number(self, args):
+        token = args[0]
+        return NumNode(token.value)
+
+    def string(self, args):
+        token = args[0]
+        value = token.value[1:-1]
+        return IdentNode(value)
+
+    def star(self, args):
+        return StarNode()
+
+    def parens(self, args):
+        return args[0]
+
+    def get_bin_op(self, name, arg1, arg2):
+        op_map = {
+            'mul': BinOp.MUL, 'div': BinOp.DIV, 'rem': BinOp.REM,
+            'add': BinOp.ADD, 'sub': BinOp.SUB,
+            'gt': BinOp.GT, 'ge': BinOp.GE, 'lt': BinOp.LT, 'le': BinOp.LE,
+            'eq': BinOp.EQ, 'ne': BinOp.NE,
+            'logic_and': BinOp.LOGIC_AND, 'logic_or': BinOp.LOGIC_OR
+        }
+        op = op_map[name]
+        return BinOpNode(op, arg1, arg2)
+
+    def mul(self, args):
+        return self.get_bin_op('mul', args[0], args[1])
+
+    def div(self, args):
+        return self.get_bin_op('div', args[0], args[1])
+
+    def rem(self, args):
+        return self.get_bin_op('rem', args[0], args[1])
+
+    def add(self, args):
+        return self.get_bin_op('add', args[0], args[1])
+
+    def sub(self, args):
+        return self.get_bin_op('sub', args[0], args[1])
+
+    def gt(self, args):
+        return self.get_bin_op('gt', args[0], args[1])
+
+    def ge(self, args):
+        return self.get_bin_op('ge', args[0], args[1])
+
+    def lt(self, args):
+        return self.get_bin_op('lt', args[0], args[1])
+
+    def le(self, args):
+        return self.get_bin_op('le', args[0], args[1])
+
+    def eq(self, args):
+        return self.get_bin_op('eq', args[0], args[1])
+
+    def ne(self, args):
+        return self.get_bin_op('ne', args[0], args[1])
+
+    def logic_and(self, args):
+        return self.get_bin_op('logic_and', args[0], args[1])
+
+    def logic_or(self, args):
+        return self.get_bin_op('logic_or', args[0], args[1])
+
+
+def parse_sql(prog: str):
+    tree = parser.parse(prog)
+    ast = SQLASTBuilder().transform(tree)
+    return ast

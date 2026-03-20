@@ -1,0 +1,192 @@
+from abc import ABC, abstractmethod
+from typing import Tuple, List, Optional
+from enum import Enum
+
+
+class AstNode(ABC):
+    @property
+    def childs(self) -> Tuple['AstNode', ...]:
+        return ()
+
+    @abstractmethod
+    def __str__(self) -> str:
+        pass
+
+    @property
+    def tree(self) -> List[str]:
+        res = [str(self)]
+        childs = self.childs
+
+        if not childs:
+            return res
+
+        for i, child in enumerate(childs):
+            ch0, ch = '├', '│'
+            if i == len(childs) - 1:
+                ch0, ch = '└', ' '
+
+            child_lines = child.tree
+            for j, s in enumerate(child_lines):
+                if j == 0:
+                    res.append(f"{ch0}─ {s}")
+                else:
+                    res.append(f"{ch}  {s}")
+        return res
+
+
+class ExprNode(AstNode):
+    pass
+
+
+class GroupNode(AstNode):
+    def __init__(self, name: str, items: List[AstNode]):
+        self.name = name
+        self.items = items
+
+    @property
+    def childs(self) -> Tuple[AstNode, ...]:
+        return tuple(self.items)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class SelectNode(AstNode):
+    def __init__(self, select_list: List[ExprNode], from_list: List['TableRefNode'],
+                 where: Optional[ExprNode] = None, order_by: Optional[ExprNode] = None):
+        self.select_list = select_list
+        self.from_list = from_list
+        self.where = where
+        self.order_by = order_by
+
+    @property
+    def childs(self) -> Tuple[AstNode, ...]:
+        childs = []
+        if self.select_list:
+            childs.append(GroupNode("SELECT", self.select_list))
+        if self.from_list:
+            childs.append(GroupNode("FROM", self.from_list))
+        if self.where:
+            childs.append(GroupNode("WHERE", [self.where]))
+        if self.order_by:
+            childs.append(GroupNode("ORDER BY", [self.order_by]))
+        return tuple(childs)
+
+    def __str__(self) -> str:
+        return ".."
+
+
+class TableRefNode(AstNode):
+    def __init__(self, name: str, alias: Optional[str] = None):
+        self.name = name
+        self.alias = alias
+
+    @property
+    def childs(self) -> Tuple[AstNode, ...]:
+        return ()
+
+    def __str__(self) -> str:
+        if self.alias:
+            return f"{self.name} → {self.alias}"
+        return self.name
+
+
+class StarNode(ExprNode):
+    def __init__(self):
+        pass
+
+    def __str__(self) -> str:
+        return "*"
+
+    @property
+    def childs(self) -> Tuple[AstNode, ...]:
+        return ()
+
+
+class AggregateFunction(Enum):
+    COUNT = 'COUNT'
+    SUM = 'SUM'
+    AVG = 'AVG'
+    MIN = 'MIN'
+    MAX = 'MAX'
+    DISTINCT = 'DISTINCT'
+
+
+class AggregateNode(ExprNode):
+    def __init__(self, func: AggregateFunction, arg: ExprNode):
+        self.func = func
+        self.arg = arg
+
+    @property
+    def childs(self) -> Tuple[ExprNode, ...]:
+        return (self.arg,)
+
+    def __str__(self) -> str:
+        return f"{self.func.value}"
+
+
+class UniqNode(ExprNode):
+    def __init__(self, func: AggregateFunction, arg: ExprNode):
+        self.func = func
+        self.arg = arg
+
+    @property
+    def childs(self) -> Tuple[ExprNode, ...]:
+        return (self.arg,)
+
+    def __str__(self) -> str:
+        return f"{self.func}"
+
+
+class NumNode(ExprNode):
+    def __init__(self, num: float):
+        self.num = float(num)
+
+    def __str__(self) -> str:
+        return str(self.num)
+
+    @property
+    def childs(self) -> Tuple[AstNode, ...]:
+        return ()
+
+
+class IdentNode(ExprNode):
+    def __init__(self, name: str):
+        self.name = str(name)
+
+    def __str__(self) -> str:
+        return self.name
+
+    @property
+    def childs(self) -> Tuple[AstNode, ...]:
+        return ()
+
+
+class BinOp(Enum):
+    ADD = '+'
+    SUB = '-'
+    MUL = '*'
+    DIV = '/'
+    REM = '%'
+    GT = '>'
+    GE = '>='
+    LT = '<'
+    LE = '<='
+    EQ = '='
+    NE = '!='
+    LOGIC_AND = 'AND'
+    LOGIC_OR = 'OR'
+
+
+class BinOpNode(ExprNode):
+    def __init__(self, op: BinOp, arg1: ExprNode, arg2: ExprNode):
+        self.op = op
+        self.arg1 = arg1
+        self.arg2 = arg2
+
+    @property
+    def childs(self) -> Tuple[ExprNode, ExprNode]:
+        return (self.arg1, self.arg2)
+
+    def __str__(self) -> str:
+        return str(self.op.value)

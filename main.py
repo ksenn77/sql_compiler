@@ -5,8 +5,9 @@ import os
 
 def main():
     sql_tests = [
-        "SELECT col1, col2 + 1, * FROM table1 t1, table2 WHERE col1 > 10 AND col2 = 'abc' ORDER BY col1;",
-        "SELECT DISTINCT * FROM users u;",
+        'SELECT col1, col2 + 1, * FROM table1 t1, table2 WHERE col1 < 10 AND col2 = "abc" ORDER BY col1 GROUP BY col1 HAVING a>b;',
+        "SELECT DISTINCT * FROM users u LIMIT 2;",
+        'SELECT name FROM users WHERE name LIKE "5";',
         "SELECT COUNT(*),  salary, AVG(DISTINCT age), MIN(score), MAX(score) FROM employees;",
         "SELECT COUNT(department), AVG(salary) FROM employees WHERE salary > 50000;",
         "SELECT name, COUNT(*) FROM users;"

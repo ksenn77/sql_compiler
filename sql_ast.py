@@ -53,11 +53,15 @@ class GroupNode(AstNode):
 
 class SelectNode(AstNode):
     def __init__(self, select_list: List[ExprNode], from_list: List['TableRefNode'],
-                 where: Optional[ExprNode] = None, order_by: Optional[ExprNode] = None):
+                 where: Optional[ExprNode] = None, order_by: Optional[ExprNode] = None,
+                 group_by: Optional[ExprNode] = None, having: Optional[ExprNode] = None, limit: Optional[int] = None):
         self.select_list = select_list
         self.from_list = from_list
         self.where = where
         self.order_by = order_by
+        self.group_by = group_by
+        self.having = having
+        self.limit = limit
 
     @property
     def childs(self) -> Tuple[AstNode, ...]:
@@ -70,6 +74,12 @@ class SelectNode(AstNode):
             childs.append(GroupNode("WHERE", [self.where]))
         if self.order_by:
             childs.append(GroupNode("ORDER BY", [self.order_by]))
+        if self.group_by:
+            childs.append(GroupNode("GROUP BY", [self.group_by]))
+        if self.group_by:
+            childs.append(GroupNode("HAVING", [self.having]))
+        if self.limit is not None:
+            childs.append(GroupNode(f"LIMIT", [self.limit]))
         return tuple(childs)
 
     def __str__(self) -> str:
@@ -162,6 +172,18 @@ class IdentNode(ExprNode):
         return ()
 
 
+# class LikeNode(ExprNode):
+#      def __init__(self, left: ExprNode, pattern: str):
+#          self.left = left
+#          self.pattern = pattern
+#
+#      @property
+#      def childs(self) -> Tuple[ExprNode, ...]:
+#          return (self.left,)
+#
+#      def __str__(self) -> str:
+#          return f"LIKE '{self.pattern}'"
+
 class BinOp(Enum):
     ADD = '+'
     SUB = '-'
@@ -176,6 +198,7 @@ class BinOp(Enum):
     NE = '!='
     LOGIC_AND = 'AND'
     LOGIC_OR = 'OR'
+    LIKE = 'LIKE'
 
 
 class BinOpNode(ExprNode):

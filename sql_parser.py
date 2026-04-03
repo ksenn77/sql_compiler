@@ -5,12 +5,16 @@ SQL_GRAMMAR = r"""
 %import common.CNAME   -> IDENT
 %import common.NUMBER
 %import common.WS
+%import common.ESCAPED_STRING
 %ignore WS
 
 SELECT: "SELECT"i
 FROM:   "FROM"i 
 WHERE:  "WHERE"i
 ORDER: "ORDER BY"i
+GROUP: "GROUP BY"i
+HAVING: "HAVING"i
+LIMIT: "LIMIT"i
 AS:     "AS"i
 STAR:   "*"
 COMMA:  ","
@@ -24,7 +28,9 @@ MAX:   "MAX"i
 
 DISTINCT: "DISTINCT"i
 
-STRING: "'" /[^']+/ "'"
+STRING: ESCAPED_STRING
+
+LIKE: "LIKE"i
 
 uniq: DISTINCT expr -> uniq_func
 
@@ -48,6 +54,7 @@ aggregate: (COUNT | SUM | AVG | MIN | MAX) "(" expr ")" -> aggregate_func
     | add "-" mul        -> sub
 
 ?compare: add
+    | compare "LIKE" add -> like
     | compare ">"  add    -> gt
     | compare ">=" add    -> ge
     | compare "<"  add    -> lt
@@ -66,11 +73,10 @@ select_list: select_item (COMMA select_item)*
 table_ref: IDENT (AS? IDENT)?
 table_list: table_ref (COMMA table_ref)*
 
-select_stmt: SELECT select_list FROM table_list (WHERE expr)? (ORDER expr)? SEMICOLON? -> select_stmt
+select_stmt: SELECT select_list FROM table_list (WHERE expr)? (ORDER expr)? (GROUP expr)? (HAVING expr)? (LIMIT NUMBER)? SEMICOLON? -> select_stmt
 
 ?start: select_stmt
 """
-
 
 parser = Lark(SQL_GRAMMAR, start="start")
 
@@ -81,6 +87,9 @@ class SQLASTBuilder(Transformer):
         from_list = None
         where = None
         order_by = None
+        group_by = None
+        having = None
+        limit = None
 
         i = 0
         while i < len(args):
@@ -110,13 +119,30 @@ class SQLASTBuilder(Transformer):
                     order_by = args[i]
                 i += 1
                 continue
+            elif isinstance(args[i], Token) and args[i].type == 'GROUP':
+                i += 1
+                if i < len(args):
+                    group_by = args[i]
+                i += 1
+                continue
+            elif isinstance(args[i], Token) and args[i].type == 'HAVING':
+                i += 1
+                if i < len(args):
+                    having = args[i]
+                i += 1
+                continue
+            elif isinstance(args[i], Token) and args[i].type == 'LIMIT':
+                limit_token = args[i + 1] if i + 1 < len(args) else None
+                limit = NumNode(limit_token.value) if limit_token else None  # NumNode вместо int
+                i += 2
+                continue
             else:
                 i += 1
 
         if select_list is None or from_list is None:
             raise Exception("Не удалось найти select_list или from_list")
 
-        return SelectNode(select_list, from_list, where, order_by)
+        return SelectNode(select_list, from_list, where, order_by, group_by, having, limit)
 
     def select_list(self, args):
         result = []
@@ -197,7 +223,8 @@ class SQLASTBuilder(Transformer):
             'add': BinOp.ADD, 'sub': BinOp.SUB,
             'gt': BinOp.GT, 'ge': BinOp.GE, 'lt': BinOp.LT, 'le': BinOp.LE,
             'eq': BinOp.EQ, 'ne': BinOp.NE,
-            'logic_and': BinOp.LOGIC_AND, 'logic_or': BinOp.LOGIC_OR
+            'logic_and': BinOp.LOGIC_AND, 'logic_or': BinOp.LOGIC_OR,
+            'like': BinOp.LIKE
         }
         op = op_map[name]
         return BinOpNode(op, arg1, arg2)
@@ -240,6 +267,9 @@ class SQLASTBuilder(Transformer):
 
     def logic_or(self, args):
         return self.get_bin_op('logic_or', args[0], args[1])
+
+    def like(self, args):
+        return self.get_bin_op('like', args[0], args[1])
 
 
 def parse_sql(prog: str):

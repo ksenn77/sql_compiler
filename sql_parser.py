@@ -15,16 +15,22 @@ ORDER: "ORDER BY"i
 GROUP: "GROUP BY"i
 HAVING: "HAVING"i
 LIMIT: "LIMIT"i
+
 AS:     "AS"i
 STAR:   "*"
 COMMA:  ","
+DOT:    "."i 
 SEMICOLON: ";"
-
 COUNT: "COUNT"i
 SUM:   "SUM"i
 AVG:   "AVG"i
 MIN:   "MIN"i
 MAX:   "MAX"i
+
+join_type: "INNER"i "JOIN"i -> inner_join
+         | "LEFT"i "JOIN"i  -> left_join
+         | "RIGHT"i "JOIN"i -> right_join
+         | "FULL"i "JOIN"i  -> full_join
 
 DISTINCT: "DISTINCT"i
 
@@ -34,9 +40,12 @@ LIKE: "LIKE"i
 
 uniq: DISTINCT expr -> uniq_func
 
+qualified_ident: IDENT DOT IDENT -> qualified_ident
+
 aggregate: (COUNT | SUM | AVG | MIN | MAX) "(" expr ")" -> aggregate_func
 
-?primary: IDENT     -> ident
+?primary: qualified_ident -> ident 
+        | IDENT     -> ident
         | NUMBER    -> number
         | STRING    -> string  
         | STAR      -> star
@@ -70,7 +79,8 @@ aggregate: (COUNT | SUM | AVG | MIN | MAX) "(" expr ")" -> aggregate_func
 
 select_item: expr | STAR
 select_list: select_item (COMMA select_item)*
-table_ref: IDENT (AS? IDENT)?
+?table_ref: IDENT (AS? IDENT)?                    -> simple_table
+         | table_ref join_type table_ref "ON" expr -> join
 table_list: table_ref (COMMA table_ref)*
 
 select_stmt: SELECT select_list FROM table_list (WHERE expr)? (ORDER expr)? (GROUP expr)? (HAVING expr)? (LIMIT NUMBER)? SEMICOLON? -> select_stmt
@@ -79,7 +89,6 @@ select_stmt: SELECT select_list FROM table_list (WHERE expr)? (ORDER expr)? (GRO
 """
 
 parser = Lark(SQL_GRAMMAR, start="start")
-
 
 class SQLASTBuilder(Transformer):
     def select_stmt(self, args):
@@ -151,6 +160,55 @@ class SQLASTBuilder(Transformer):
                 result.append(arg)
         return result
 
+    def simple_table(self, args):
+        name_token = args[0]
+        table_name = name_token.value
+        alias_name = None
+        if len(args) > 1:
+            next_arg = args[1]
+            if isinstance(next_arg, Token) and next_arg.type == 'AS':
+                if len(args) > 2:
+                    alias_name = args[2].value
+            else:
+                alias_name = next_arg.value
+        return TableRefNode(table_name, alias_name)
+
+    def join(self, args):
+        left_table = args[0]  # table_ref (recursive)
+        join_type = args[1] if isinstance(args[1], JoinType) else None
+        right_table = args[2]  # table_ref
+        on_condition = args[-1]  # expr after "ON"
+
+        # Fallback: handle older parse shapes where join_type wasn't converted.
+        if join_type is None:
+            maybe_tokens = args[1]
+            if not isinstance(maybe_tokens, list):
+                maybe_tokens = [maybe_tokens]
+            join_type_str = ' '.join(getattr(t, "value", str(t)).upper() for t in maybe_tokens)
+            join_type_map = {
+                'INNER JOIN': JoinType.INNER,
+                'LEFT JOIN': JoinType.LEFT,
+                'RIGHT JOIN': JoinType.RIGHT,
+                'FULL JOIN': JoinType.FULL
+            }
+            join_type = join_type_map.get(join_type_str, JoinType.INNER)
+
+        return JoinNode(join_type, left_table, right_table, on_condition)
+
+    def inner_join(self, args):
+        return JoinType.INNER
+
+    def left_join(self, args):
+        return JoinType.LEFT
+
+    def right_join(self, args):
+        return JoinType.RIGHT
+
+    def full_join(self, args):
+        return JoinType.FULL
+
+
+
     def select_item(self, args):
         return args[0]
 
@@ -199,8 +257,37 @@ class SQLASTBuilder(Transformer):
         return UniqNode(func_name, expr)
 
     def ident(self, args):
-        token = args[0]
-        return IdentNode(token.value)
+        arg = args[0]
+
+        if isinstance(arg, QualifiedIdentNode):
+            return arg
+
+        # Обычный IDENT token
+        if isinstance(arg, Token) and arg.type == 'IDENT':
+            return IdentNode(arg.value)
+
+        raise ValueError(f"Неожиданный аргумент в ident: {type(arg)} {arg}")
+
+    def qualified_ident(self, args):
+        table_token = args[0]
+        dot_token = args[1]
+        col_token = args[2]
+        return QualifiedIdentNode(table_token.value, col_token.value)
+
+    def simple_table(self, args):
+        name_token = args[0]
+        table_name = name_token.value
+
+        alias_name = None
+        if len(args) > 1:
+            next_arg = args[1]
+            if isinstance(next_arg, Token) and next_arg.type == 'AS':
+                if len(args) > 2:
+                    alias_name = args[2].value
+            else:
+                alias_name = next_arg.value
+
+        return TableRefNode(table_name, alias_name)
 
     def number(self, args):
         token = args[0]

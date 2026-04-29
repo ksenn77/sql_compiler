@@ -52,7 +52,7 @@ class GroupNode(AstNode):
 
 
 class SelectNode(AstNode):
-    def __init__(self, select_list: List[ExprNode], from_list: List['TableRefNode'],
+    def __init__(self, select_list: List[ExprNode], from_list: List[AstNode],
                  where: Optional[ExprNode] = None, order_by: Optional[ExprNode] = None,
                  group_by: Optional[ExprNode] = None, having: Optional[ExprNode] = None, limit: Optional[int] = None):
         self.select_list = select_list
@@ -73,13 +73,13 @@ class SelectNode(AstNode):
         if self.where:
             childs.append(GroupNode("WHERE", [self.where]))
         if self.order_by:
-            childs.append(GroupNode("ORDER BY", [self.order_by]))
+            childs.append(GroupNode("ORDER BY", [self.order_by])) #добавить пустое
         if self.group_by:
             childs.append(GroupNode("GROUP BY", [self.group_by]))
-        if self.group_by:
+        if self.having:
             childs.append(GroupNode("HAVING", [self.having]))
         if self.limit is not None:
-            childs.append(GroupNode(f"LIMIT", [self.limit]))
+            childs.append(GroupNode(f"LIMIT {self.limit}", []))  # Empty list, limit is leaf
         return tuple(childs)
 
     def __str__(self) -> str:
@@ -99,6 +99,19 @@ class TableRefNode(AstNode):
         if self.alias:
             return f"{self.name} → {self.alias}"
         return self.name
+
+
+class QualifiedIdentNode(ExprNode):
+    def __init__(self, table_name: str, column_name: str):
+        self.table_name = table_name
+        self.column_name = column_name
+
+    @property
+    def childs(self) -> Tuple[AstNode, ...]:
+        return ()
+
+    def __str__(self) -> str:
+        return f"{self.table_name} → {self.column_name}"
 
 
 class StarNode(ExprNode):
@@ -159,6 +172,16 @@ class NumNode(ExprNode):
     def childs(self) -> Tuple[AstNode, ...]:
         return ()
 
+class StringNode(ExprNode):
+    def __init__(self, s: str):
+        self.s = str(s)
+
+    def __str__(self) -> str:
+        return str(self.s)
+
+    @property
+    def childs(self) -> Tuple[AstNode, ...]:
+        return ()
 
 class IdentNode(ExprNode):
     def __init__(self, name: str):
@@ -183,6 +206,25 @@ class IdentNode(ExprNode):
 #
 #      def __str__(self) -> str:
 #          return f"LIKE '{self.pattern}'"
+class JoinType(Enum):
+    INNER = 'INNER JOIN'
+    LEFT = 'LEFT JOIN'
+    RIGHT = 'RIGHT JOIN'
+    FULL = 'FULL JOIN'
+
+class JoinNode(AstNode):
+    def __init__(self, join_type: JoinType, left_table: AstNode, right_table: AstNode, on_condition: ExprNode):
+        self.join_type = join_type
+        self.left_table = left_table
+        self.right_table = right_table
+        self.on_condition = on_condition
+
+    @property
+    def childs(self) -> Tuple[AstNode, ...]:
+        return (self.left_table, self.right_table, self.on_condition)
+
+    def __str__(self) -> str:
+        return self.join_type.value
 
 class BinOp(Enum):
     ADD = '+'
